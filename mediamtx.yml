@@ -1,0 +1,29 @@
+# LAN-only screen streaming. See README.md for details.
+
+# Disable unused protocols.
+rtsp: false
+webrtc: false
+srt: false
+moq: false
+
+# OBS publishes here.
+rtmp: true
+rtmpAddress: :1935
+
+# Browsers read here.
+hls: true
+hlsAddress: :8888
+
+# Unused management interfaces.
+api: false
+metrics: false
+pprof: false
+playback: false
+
+# One room per OBS stream key; do not let a new publisher take over an active room.
+pathDefaults:
+  overridePublisher: false
+
+# Accept any room name dynamically.
+paths:
+  all_others:

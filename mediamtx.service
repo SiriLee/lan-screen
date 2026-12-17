@@ -1,0 +1,18 @@
+[Unit]
+Description=MediaMTX LAN screen streaming
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ExecStart=/usr/local/bin/mediamtx /etc/mediamtx/mediamtx.yml
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target
