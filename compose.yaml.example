@@ -1,0 +1,24 @@
+# Replace <LAN_IP> with the server's LAN address before starting.
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.22.1
+    container_name: mediamtx
+    restart: unless-stopped
+    command: ["/mediamtx.yml"]
+    ports:
+      - "<LAN_IP>:1935:1935/tcp"
+      - "<LAN_IP>:8888:8888/tcp"
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
