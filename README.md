@@ -1,12 +1,14 @@
 # 局域网投屏（MediaMTX）
 
-把一台局域网里的 Linux 主机变成多人投屏服务：每个主播只开 OBS，填同一个服务器地址和自己的房间号；观众用浏览器打开对应地址即可。只做实时视频转发，不做录制、转码、鉴权或公网发布。
+把一台局域网里的 Linux 主机变成多人投屏服务：每个主播只开 OBS，填同一个服务器地址和自己的房间号；观众用浏览器打开对应地址即可。只做实时视频转发，不做录制、转码或鉴权；本文默认仅限局域网，公网观看的可选扩展见下文。
 
 > 实测环境：Ubuntu Server 26.04.1 LTS（x86_64，内核 `7.0.0-48-generic`），Docker Engine `29.1.3`、Docker Compose `2.40.3`，镜像 `bluenviron/mediamtx:1.22.1`。数字与路径以 2026-12 为准。
 >
-> 本机实例取值见 `local/instance.md`（不入库），约定见 [`local/README.md`](local/README.md)。正文一律使用占位符。
+> 本仓库仅作为通用教程，不记录任何具体主机实例；实例取值由各服务器的私有记录管理。正文一律使用占位符。
 
-**范围**：OBS → RTMP → MediaMTX（Docker 容器）→ HLS → 浏览器，仅限局域网。需要一台已配置 Docker Engine 和 Compose 的 Linux 主机（安装与基础配置见 [docker-deploy](https://github.com/SiriLee/docker-deploy)）；不需要 FFmpeg、Nginx、公网域名或证书。
+**范围**：OBS → RTMP → MediaMTX（Docker 容器）→ HLS → 浏览器，本文以仅限局域网的基线为准。需要一台已配置 Docker Engine 和 Compose 的 Linux 主机（安装与基础配置见 [docker-deploy](https://github.com/SiriLee/docker-deploy)）；基线不需要 FFmpeg、Nginx、公网域名或证书。
+
+公网观看是可选的网关层扩展：HLS 是普通 HTTP，可以只把 HLS 交给带自动 HTTPS 的反向代理（例如 Caddy），RTMP 推流入口不要直接映射公网，远程推流优先走 VPN。具体网关做法见 [caddy-gateway](https://github.com/SiriLee/caddy-gateway)；本教程不把它作为默认步骤。
 
 ---
 
@@ -61,7 +63,7 @@ OBS ──RTMP/TCP <LAN_IP>:1935──> [Docker 容器 mediamtx] ──HLS/HTTP/
 | `<LAN_HOST>` | 可选的局域网 DNS 名 | `host.home.arpa` |
 | `<ROOM>` | 房间号 / OBS 推流码 | `screen-101` |
 
-真实取值见 `local/instance.md`。
+部署时按上表将占位符替换为实际取值；本仓库不记录实例取值。
 
 ## 3. 部署
 
@@ -235,7 +237,7 @@ sudo docker image rm bluenviron/mediamtx:1.22.1
 
 - 仅用于可信局域网：无鉴权；房间号可被猜测，局域网内其他人可向未占用的房间推流。
 - `overridePublisher: false` 只防止进行中的房间被顶替，不是访问控制。
-- Docker 发布端口绕过 UFW；安全边界是显式绑定 `<LAN_IP>`。不要改成 `0.0.0.0`，也不要为这两个端口做公网映射。
+- Docker 发布端口绕过 UFW；局域网基线的安全边界是显式绑定 `<LAN_IP>`。不要把 1935/8888 直接映射到公网。若要让公网观看，只让 HTTPS 反向代理访问 HLS（可把 HLS 改为只绑定回环地址），并为入口自行评估鉴权；推流入口保持 LAN/VPN。
 - 只支持 HLS 秒级延迟；不启用 WebRTC/SRT。需要亚秒级时应该单独设计。
 - 服务端不转码、不录制；所有编码由 OBS 完成，容器没有数据卷，HLS 状态在内存中。
 - 采用 Docker bridge 网络，不使用 host 网络；长期服务由 Docker Compose 管理，没有 systemd 包装单元，容器使用 `restart: unless-stopped` 自启。
@@ -256,3 +258,4 @@ sudo docker image rm bluenviron/mediamtx:1.22.1
 - 2026-12-17：补充可选的局域网 DNS 主机名用法。
 - 2026-12-18：改为 Docker Compose 部署；容器只绑定 LAN IP；移除独立二进制、`/etc/mediamtx` 和旧 UFW 端口规则。
 - 2026-12-26：移除 `mediamtx.service` systemd 包装单元；服务改由 Docker Compose 和 `restart: unless-stopped` 管理。
+- 2026-12-26：仓库改为纯通用教程，移除本机实例私有层与引用，不再作为具体主机的部署权威；补充公网 HLS 的边界说明。
