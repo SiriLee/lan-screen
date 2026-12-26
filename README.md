@@ -43,7 +43,7 @@ OBS ──RTMP/TCP <LAN_IP>:1935──> [Docker 容器 mediamtx] ──HLS/HTTP/
 - **8888**：MediaMTX 把收到的流转成 HLS，并自带浏览器播放页；观众不连接 1935。
 - **房间号 = OBS 推流码**：MediaMTX 按推流码动态创建独立路径，不同房间互不影响，不需要逐房间改配置或重启服务。
 - **`overridePublisher: false`**：同一个房间正在直播时，后来的推流会被拒绝，不会顶掉当前主播。
-- **容器**：Compose 用 bridge 网络运行容器，只把两个端口发布到 `<LAN_IP>`；`mediamtx.service` 是调用 Docker Compose 的 systemd 包装单元。
+- **容器**：Compose 用 bridge 网络运行容器，只把两个端口发布到 `<LAN_IP>`；服务由 Docker Compose 管理，不配 systemd 包装单元，容器使用 `restart: unless-stopped` 自启。
 - **无状态**：配置只读挂载，HLS 数据在内存中，没有数据卷；服务端不转码，编码由主播端的 OBS 完成。
 
 常见误解：
@@ -65,7 +65,7 @@ OBS ──RTMP/TCP <LAN_IP>:1935──> [Docker 容器 mediamtx] ──HLS/HTTP/
 
 ## 3. 部署
 
-以下操作在服务器上执行。把仓库放到服务器上（`git clone` 或 `scp`）后，在仓库目录中执行。仓库根目录的 `compose.yaml.example`、`mediamtx.yml` 和 `mediamtx.service` 是部署文件；`compose.yaml.example` 中的 `<LAN_IP>` 需要替换。
+以下操作在服务器上执行。把仓库放到服务器上（`git clone` 或 `scp`）后，在仓库目录中执行。仓库根目录的 `compose.yaml.example` 和 `mediamtx.yml` 是部署文件；`compose.yaml.example` 中的 `<LAN_IP>` 需要替换。
 
 ### 3.1 预检
 
@@ -113,25 +113,24 @@ sudo docker run --rm --network none \
 
 期望第二条输出 `configuration file is valid`。镜像的基础环境是 scratch，没有 shell，排错时看日志，不要依赖 `docker exec ... sh`。
 
-### 3.4 配成 systemd 服务
+### 3.4 启动容器
 
 ```bash
-sudo install -D -m 0644 ./mediamtx.service /etc/systemd/system/mediamtx.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now mediamtx
+cd /srv/mediamtx
+sudo docker compose up -d
 ```
 
 验证：
 
 ```bash
-systemctl is-active mediamtx
-systemctl is-enabled mediamtx
 sudo docker compose -f /srv/mediamtx/compose.yaml ps
 sudo docker logs --tail 20 mediamtx
 sudo ss -ltnp | grep -E ':(1935|8888)\b'
 ```
 
-期望：`active`、`enabled`；容器为 Up；日志只启动 RTMP 和 HLS，没有 RTSP、WebRTC、SRT 或 MoQ；监听地址是 `<LAN_IP>:1935` 和 `<LAN_IP>:8888`。
+期望：容器为 Up；日志只启动 RTMP 和 HLS，没有 RTSP、WebRTC、SRT 或 MoQ；监听地址是 `<LAN_IP>:1935` 和 `<LAN_IP>:8888`。
+
+该服务不安装 systemd 单元，开机自启由 Docker 的 `restart: unless-stopped` 策略负责；前提是 `docker.service` 已 `enabled`。
 
 ### 3.5 网络边界与 UFW
 
@@ -142,16 +141,19 @@ sudo ss -ltnp | grep -E ':(1935|8888)\b'
 
 ### 3.6 从旧版二进制迁移（可选）
 
-旧版使用 `/usr/local/bin/mediamtx`、`/etc/mediamtx/mediamtx.yml` 和 UFW 的 1935/8888 规则。不要和容器版同时运行：
+旧版使用 `/usr/local/bin/mediamtx`、`/etc/mediamtx/mediamtx.yml`、systemd 单元 `mediamtx.service` 和 UFW 的 1935/8888 规则。不要和容器版同时运行：
 
 1. 先按 3.2、3.3 拉取镜像并安装文件。
-2. `sudo systemctl disable --now mediamtx` 停掉旧服务，确认端口已释放。
-3. 安装新的 unit 并启动容器（3.4），按第 5 节验收。
-4. 验收通过后再删除旧文件和旧 UFW 规则；验收前保留它们以便回滚。
+2. 如果旧的 `mediamtx.service` 仍在运行，执行 `sudo systemctl disable --now mediamtx` 停掉旧服务并确认端口已释放。
+3. 按 3.4 启动容器，按第 5 节验收。
+4. 验收通过后再删除旧文件、旧 unit 和旧 UFW 规则；验收前保留它们以便回滚。
 
 ```bash
 sudo rm -f /usr/local/bin/mediamtx
 sudo rm -rf /etc/mediamtx
+sudo systemctl disable mediamtx 2>/dev/null || true
+sudo rm -f /etc/systemd/system/mediamtx.service
+sudo systemctl daemon-reload
 sudo ufw status numbered
 # 只删除 1935/tcp 和 8888/tcp 对应的旧规则
 sudo ufw delete <NUMBER>
@@ -190,8 +192,8 @@ http://<LAN_HOST>:8888/<ROOM>
 
 - [ ] 镜像 `bluenviron/mediamtx:1.22.1` 已拉取
 - [ ] `docker compose config -q` 和 MediaMTX 配置校验均通过
-- [ ] `systemctl is-enabled mediamtx` 为 `enabled`，`is-active` 为 `active`
-- [ ] 容器为 Up，只发布 `<LAN_IP>:1935` 和 `<LAN_IP>:8888`
+- [ ] 容器为 Up，只发布 `<LAN_IP>:1935` 和 `<LAN_IP>:8888`，重启策略为 `unless-stopped`
+- [ ] 没有 `mediamtx.service` 单元；开机自启由 Docker restart policy 负责
 - [ ] MediaMTX 日志只启动 RTMP 和 HLS
 - [ ] 若从旧版迁移，旧二进制、`/etc/mediamtx` 和旧 UFW 1935/8888 规则已删除
 - [ ] 用 OBS 推一个房间，另一台局域网设备能打开对应页面并播放
@@ -199,33 +201,32 @@ http://<LAN_HOST>:8888/<ROOM>
 - [ ] 同时开启两个不同房间，互不影响
 - [ ] 同房间第二个人推流会被拒绝，第一路不被顶掉
 - [ ] 服务器重启后服务自动启动，房间可再次使用
-- [ ] 清楚临时停用：`sudo systemctl stop mediamtx`
+- [ ] 清楚临时停用：`cd /srv/mediamtx && sudo docker compose stop`；恢复用 `sudo docker compose start`，显式 stop 后整机重启不会自动拉起
 
 ## 6. 排错
 
 | 现象 | 最可能原因 | 处理 |
 |---|---|---|
-| OBS 一直重连或连接失败 | 服务未运行；端口未发布或只绑定了错误的地址；来源不在 LAN 可达范围 | `systemctl status mediamtx`、`sudo docker ps`、`sudo docker logs mediamtx`、`sudo ss -ltnp` |
+| OBS 一直重连或连接失败 | 服务未运行；端口未发布或只绑定了错误的地址；来源不在 LAN 可达范围 | `sudo docker compose -f /srv/mediamtx/compose.yaml ps`、`sudo docker ps -a`、`sudo docker logs mediamtx`、`sudo ss -ltnp` |
 | UFW 里没有 1935/8888 | 这是正常的；端口由 Docker 发布 | 不要添加 UFW 规则；检查 Compose 的端口绑定 |
 | 日志有 `someone is already publishing to path` | 同房间正在直播 | 换一个房间号，或确认原主播已经停止 |
 | 页面能开但一直黑屏 | 还没有推流；HLS 首屏需要几秒；房间号不一致 | 确认 OBS 正在直播，URL 路径与推流码完全一致 |
-| 端口被占或启动失败 | 旧 systemd 服务仍在运行，或有其他容器占用 | `sudo ss -ltnp '( sport = :1935 or sport = :8888 )'`、`sudo docker ps -a`、`systemctl status mediamtx` |
+| 端口被占或启动失败 | 其他容器占用，或旧二进制服务仍在运行 | `sudo ss -ltnp '( sport = :1935 or sport = :8888 )'`、`sudo docker ps -a`、`sudo docker compose -f /srv/mediamtx/compose.yaml ps` |
 | 容器启动失败或配置报错 | Compose 中替换有误；配置无效；镜像拉取失败 | `sudo docker compose -f /srv/mediamtx/compose.yaml config`、`sudo docker logs mediamtx`；核对配置校验结果 |
 | 拉取镜像失败 | Docker 镜像代理或网络问题 | 先按 `docker-deploy` 检查 Docker 的代理配置 |
 
 ## 7. 干净还原
 
 ```bash
-sudo systemctl disable --now mediamtx
-sudo rm -f /etc/systemd/system/mediamtx.service
-sudo systemctl daemon-reload
-
+cd /srv/mediamtx
+sudo docker compose down
+cd ~
 sudo rm -rf /srv/mediamtx
 sudo docker image rm bluenviron/mediamtx:1.22.1
 ```
 
-- 仅临时停用：`sudo systemctl stop mediamtx`；再次 `sudo systemctl start mediamtx` 即可恢复。
-- `systemctl stop` 会调用 `docker compose down`，停止并移除容器及 Compose 默认网络；镜像会保留，所以还原时另外执行 `docker image rm`。
+- 仅临时停用：`cd /srv/mediamtx && sudo docker compose stop`；恢复用 `sudo docker compose start`。显式 stop 的容器在整机重启后不会自动启动。
+- `docker compose down` 会停止并移除容器及 Compose 默认网络；镜像会保留，所以还原时另外执行 `docker image rm`。
 - 没有数据卷，录制关闭，不产生录像文件；删除前确认没有其他容器共用该镜像。
 - 如果之前加过旧的 1935/8888 UFW 规则，用 `sudo ufw status numbered` 找到对应编号后删除。
 - 这是全新的 Docker 版还原步骤；旧版二进制版已从本仓库移除，历史版本见 Git 记录。
@@ -237,7 +238,7 @@ sudo docker image rm bluenviron/mediamtx:1.22.1
 - Docker 发布端口绕过 UFW；安全边界是显式绑定 `<LAN_IP>`。不要改成 `0.0.0.0`，也不要为这两个端口做公网映射。
 - 只支持 HLS 秒级延迟；不启用 WebRTC/SRT。需要亚秒级时应该单独设计。
 - 服务端不转码、不录制；所有编码由 OBS 完成，容器没有数据卷，HLS 状态在内存中。
-- 采用 Docker bridge 网络，不使用 host 网络；长期服务由 systemd 包装单元管理，容器自身 `restart: unless-stopped`。
+- 采用 Docker bridge 网络，不使用 host 网络；长期服务由 Docker Compose 管理，没有 systemd 包装单元，容器使用 `restart: unless-stopped` 自启。
 - 容器根文件系统只读、`cap_drop: ALL`、`no-new-privileges`；配置以只读方式挂载。
 - 单实例、无高可用；服务器关机后投屏服务不可用。镜像升级要显式修改标签、拉取并验证。
 - `bluenviron/mediamtx` 基础镜像是 scratch，没有 shell 或常用调试工具。
@@ -254,3 +255,4 @@ sudo docker image rm bluenviron/mediamtx:1.22.1
 - 2026-12-17：初版；MediaMTX v1.22.1，RTMP 1935 + HLS 8888，仅局域网，多房间。
 - 2026-12-17：补充可选的局域网 DNS 主机名用法。
 - 2026-12-18：改为 Docker Compose 部署；容器只绑定 LAN IP；移除独立二进制、`/etc/mediamtx` 和旧 UFW 端口规则。
+- 2026-12-26：移除 `mediamtx.service` systemd 包装单元；服务改由 Docker Compose 和 `restart: unless-stopped` 管理。
